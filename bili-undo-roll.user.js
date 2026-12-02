@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         B站首页 · 撤销换一换
 // @namespace    bili-undo-roll
-// @version      2.3
-// @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐；单次有效，不克隆整块容器、不遮挡任何区域
+// @version      2.4
+// @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐；按钮消失后鼠标移到原位置还会重新浮现
 // @match        https://www.bilibili.com/*
 // @run-at       document-idle
 // @grant        none
@@ -14,13 +14,13 @@
   var BTN_SEL = '.feed-roll-btn, .flexible-roll-btn, .roll-btn';
   var MIN_CARDS = 6;
   var GAP = 8;
-  var WINDOW_MS = 8000;   // 撤销按钮存活时间
+  var WINDOW_MS = 8000;   // 撤销按钮每次显示的存活时间
   var SETTLE_MS = 220;    // 换一换落定判定
 
   var shownCards = null;  // 当前这批的克隆
   var prevCards = null;   // 上一批的克隆（只有一份，用完即弃）
   var undoEl = null;
-  var hideTimer = 0, pillRetry = 0, pendTimer = 0;
+  var hideTimer = 0, pendTimer = 0;
   var rollPending = false, preSig = '';
   var mo = null;
 
@@ -120,6 +120,7 @@
     el.style.opacity = '0';
     el.style.transition = 'opacity .25s ease';
     el.style.display = 'none';
+    el.style.pointerEvents = 'none';
     el.style.cursor = 'pointer';
 
     el.addEventListener('click', function (ev) {
@@ -133,7 +134,7 @@
     return el;
   }
 
-  // 不写死位置：每次显示后按原生按钮的实际矩形自校准，适配任意主题/缩放/滚动
+  // 不写死位置：按原生按钮的实际矩形自校准，适配任意主题/缩放/滚动
   function placePill(el, src) {
     var i, sr, er, dx, dy;
     el.style.left = '0px';
@@ -156,8 +157,10 @@
       if (tryCount < 12) setTimeout(function () { showPill(tryCount + 1); }, 100);
       return;
     }
+    stopDormant();
     clearTimeout(hideTimer);
     el.style.display = '';
+    el.style.pointerEvents = 'auto';
     requestAnimationFrame(function () {
       if (undoEl !== el) return;
       var src = findRollBtn();
@@ -167,14 +170,82 @@
     hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
   }
 
-  function hidePill(force) {
-    if (!undoEl) return;
-    clearTimeout(hideTimer);
+  /* ---------- 休眠态：按钮淡出但仍占位，鼠标移入即重新淡入 ---------- */
+
+  var dormant = false, domRect = null, domRectAt = 0, domMove = null;
+
+  function measureDormant() {
+    if (!undoEl) { domRect = null; return; }
+    var r = undoEl.getBoundingClientRect();
+    if (!r.width) { domRect = null; return; }
+    domRect = { l: r.left - 4, t: r.top - 4, r: r.right + 4, b: r.bottom + 4 };
+    domRectAt = Date.now();
+  }
+
+  function onDormantMove(e) {
+    if (!dormant) return;
+    if (Date.now() - domRectAt > 200) measureDormant();
+    if (!domRect) return;
+    var x = e.clientX, y = e.clientY;
+    if (x >= domRect.l && x <= domRect.r && y >= domRect.t && y <= domRect.b) wakePill();
+  }
+
+  function startDormant() {
+    if (!undoEl || !prevCards) return;
+    dormant = true;
+    undoEl.style.display = '';
+    undoEl.style.pointerEvents = 'none';
+    undoEl.style.opacity = '0';
+    measureDormant();
+    if (!domMove) {
+      domMove = onDormantMove;
+      document.addEventListener('mousemove', domMove, true);
+      window.addEventListener('scroll', measureDormant, { passive: true });
+    }
+  }
+
+  function stopDormant() {
+    dormant = false;
+    domRect = null;
+    if (domMove) {
+      document.removeEventListener('mousemove', domMove, true);
+      window.removeEventListener('scroll', measureDormant, { passive: true });
+      domMove = null;
+    }
+  }
+
+  function wakePill() {
+    if (!dormant) return;
+    stopDormant();
     var el = undoEl;
-    el.style.opacity = '0';
-    setTimeout(function () {
-      if (el && (force || !el.matches(':hover'))) el.style.display = 'none';
-    }, 250);
+    if (!el) return;
+    el.style.pointerEvents = 'auto';
+    el.style.display = '';
+    var src = findRollBtn();
+    if (src) placePill(el, src);   // 休眠期间可能滚动过，重新贴合
+    requestAnimationFrame(function () { if (undoEl === el) el.style.opacity = '1'; });
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
+  }
+
+  function hidePill(force) {
+    clearTimeout(hideTimer);
+    if (!undoEl) return;
+    var el = undoEl;
+    // 鼠标还停在按钮上就先不消失，等离开后再进休眠
+    if (!force && prevCards && el.matches(':hover')) {
+      hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
+      return;
+    }
+    // 撤销已经用掉（或目标批次没了），彻底收起来
+    if (force || !prevCards) {
+      stopDormant();
+      el.style.pointerEvents = 'none';
+      el.style.opacity = '0';
+      setTimeout(function () { if (el) el.style.display = 'none'; }, 250);
+      return;
+    }
+    startDormant();
   }
 
   /* ---------- 内容替换 ---------- */
@@ -243,6 +314,13 @@
 
   function onRoll() {
     if (!init()) return;
+    // 上一次的撤销作废：收起旧按钮（含休眠监听）
+    stopDormant();
+    if (undoEl) {
+      undoEl.style.pointerEvents = 'none';
+      undoEl.style.opacity = '0';
+      undoEl.style.display = 'none';
+    }
     prevCards = shownCards;
     var vc = findContainer();
     if (!vc) return;
@@ -284,12 +362,13 @@
     if (!undoEl || undoEl.style.display === 'none') return;
     var src = findRollBtn();
     if (src) placePill(undoEl, src);
+    if (dormant) measureDormant();
   }, { passive: true });
 
   window.__biliUndo = {
     undo: doUndo,
     state: function () {
-      return { pending: rollPending, hasPrev: !!prevCards, hasShown: !!shownCards, pill: !!undoEl && undoEl.style.display !== 'none' };
+      return { pending: rollPending, hasPrev: !!prevCards, hasShown: !!shownCards, dormant: dormant, pill: !!undoEl && undoEl.style.display !== 'none' };
     }
   };
 })();
