@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         B站首页 · 撤销换一换
 // @namespace    bili-undo-roll
-// @version      2.2
+// @version      2.3
 // @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐；单次有效，不克隆整块容器、不遮挡任何区域
 // @match        https://www.bilibili.com/*
 // @run-at       document-idle
@@ -114,7 +114,9 @@
     el.style.top = '0px';
     el.style.right = 'auto';
     el.style.bottom = 'auto';
-    el.style.zIndex = '99999';
+    // 层级跟原生按钮保持一致：不抢在弹出面板（动态、消息等）之上
+    var srcZ = getComputedStyle(src).zIndex;
+    el.style.zIndex = (srcZ && srcZ !== 'auto') ? srcZ : 'auto';
     el.style.opacity = '0';
     el.style.transition = 'opacity .25s ease';
     el.style.display = 'none';
