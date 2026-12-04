@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         B站首页 · 撤销换一换
 // @namespace    bili-undo-roll
-// @version      2.4
-// @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐；按钮消失后鼠标移到原位置还会重新浮现
+// @version      2.5
+// @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐，连点多次也能逐批回退；按钮淡出后鼠标移回原位会重新浮现
 // @match        https://www.bilibili.com/*
 // @run-at       document-idle
 // @grant        none
@@ -14,14 +14,15 @@
   var BTN_SEL = '.feed-roll-btn, .flexible-roll-btn, .roll-btn';
   var MIN_CARDS = 6;
   var GAP = 8;
-  var WINDOW_MS = 8000;   // 撤销按钮每次显示的存活时间
-  var SETTLE_MS = 220;    // 换一换落定判定
+  var WINDOW_MS = 8000;   // 撤销按钮存活时间
+  var SETTLE_MS = 100;    // 单轮渲染落定判定：要短，才能把连点产生的中间批也抓住
+  var QUIET_MS = 300;     // 页面安静多久算这一轮渲染结束
 
   var shownCards = null;  // 当前这批的克隆
   var prevCards = null;   // 上一批的克隆（只有一份，用完即弃）
   var undoEl = null;
-  var hideTimer = 0, pendTimer = 0;
-  var rollPending = false, preSig = '';
+  var hideTimer = 0, deadlineTimer = 0;
+  var rollPending = false, pillShown = false, preSig = '';
   var mo = null;
 
   /* ---------- 定位容器与卡片 ---------- */
@@ -222,7 +223,7 @@
     el.style.pointerEvents = 'auto';
     el.style.display = '';
     var src = findRollBtn();
-    if (src) placePill(el, src);   // 休眠期间可能滚动过，重新贴合
+    if (src) placePill(el, src);
     requestAnimationFrame(function () { if (undoEl === el) el.style.opacity = '1'; });
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
@@ -232,12 +233,10 @@
     clearTimeout(hideTimer);
     if (!undoEl) return;
     var el = undoEl;
-    // 鼠标还停在按钮上就先不消失，等离开后再进休眠
     if (!force && prevCards && el.matches(':hover')) {
       hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
       return;
     }
-    // 撤销已经用掉（或目标批次没了），彻底收起来
     if (force || !prevCards) {
       stopDormant();
       el.style.pointerEvents = 'none';
@@ -260,7 +259,7 @@
       var src = batch[i].cloneNode(true);
       dst.replaceChildren();
       while (src.firstChild) dst.appendChild(src.firstChild);
-      dst.classList.add('bili-undo-viewing'); // 冻结原生悬停预览，避免放出当前这批的视频
+      dst.classList.add('bili-undo-viewing');
     }
   }
 
@@ -271,8 +270,10 @@
 
   function doUndo() {
     if (!prevCards) { hidePill(true); return; }
+    stopWatcher();
+    pillShown = false;
     applyCards(prevCards);
-    shownCards = prevCards;  // 下一次换一换时，撤销的目标就是刚还原的这批
+    shownCards = prevCards;
     prevCards = null;
     hidePill(true);
   }
@@ -293,45 +294,71 @@
     if (!vc) return;
     mo = new MutationObserver(function () {
       clearTimeout(mo._d);
-      mo._d = setTimeout(settle, SETTLE_MS);
+      mo._d = setTimeout(onChange, SETTLE_MS);
+      clearTimeout(mo._t);
+      mo._t = setTimeout(stopWatcher, 1200);
     });
     mo.observe(vc, { childList: true, subtree: true });
+    clearTimeout(deadlineTimer);
+    deadlineTimer = setTimeout(stopWatcher, 6000);
   }
 
-  function settle() {
-    if (!rollPending) return;
-    var vc = findContainer();
-    if (!vc) return;
-    if (sigOf(cards(vc)) === preSig) return;
+  function stopWatcher() {
+    clearTimeout(deadlineTimer);
+    if (mo) {
+      clearTimeout(mo._d);
+      clearTimeout(mo._t);
+      mo.disconnect();
+      mo = null;
+    }
+  }
 
-    shownCards = snapshot();
+  function validBatch(batch, vc) {
+    if (!batch || !vc) return false;
+    var now = cards(vc);
+    var n = Math.min(batch.length, now.length);
+    if (n < MIN_CARDS) return false;
+    var ok = 0;
+    for (var i = 0; i < n; i++) if (bvOf(batch[i])) ok++;
+    return ok >= MIN_CARDS;
+  }
+
+  function onChange() {
+    var vc = findContainer();
+    if (!vc) { stopWatcher(); return; }
+    var cur = snapshot();
+    if (!validBatch(cur, vc)) return;
+    var curSig = sigOf(cards(vc));
+
+    if (pillShown) {
+      if (curSig === sigOf(shownCards)) return;
+      prevCards = shownCards;
+      shownCards = cur;
+      return;
+    }
+
+    if (curSig === preSig) return;
+    shownCards = cur;
+    pillShown = true;
     rollPending = false;
-    clearTimeout(pendTimer);
-    if (mo) { mo.disconnect(); mo = null; }
     clearFrozen();
     showPill(0);
   }
 
   function onRoll() {
     if (!init()) return;
-    // 上一次的撤销作废：收起旧按钮（含休眠监听）
-    stopDormant();
-    if (undoEl) {
-      undoEl.style.pointerEvents = 'none';
-      undoEl.style.opacity = '0';
-      undoEl.style.display = 'none';
-    }
-    prevCards = shownCards;
+    hidePill(true);
+    stopWatcher();
     var vc = findContainer();
     if (!vc) return;
+
+    var cur = snapshot();
+    if (validBatch(cur, vc)) prevCards = cur;
+
     preSig = sigOf(cards(vc));
+    pillShown = false;
     rollPending = true;
     armWatcher();
-    clearTimeout(pendTimer);
-    pendTimer = setTimeout(function () {
-      rollPending = false;
-      if (mo) { mo.disconnect(); mo = null; }
-    }, 6000);
   }
 
   /* ---------- 启动 ---------- */
@@ -347,7 +374,6 @@
     onRoll();
   }, true);
 
-  // 冻结卡片上的原生悬停预览（CAPTURE 拦截，不让它冒泡到页面组件）
   document.addEventListener('mouseover', function (e) {
     var t = e.target;
     if (t && t.closest && t.closest('.bili-undo-viewing')) e.stopPropagation();
@@ -357,7 +383,6 @@
     if (t && t.closest && t.closest('.bili-undo-viewing')) e.stopPropagation();
   }, true);
 
-  // 窗口尺寸变化时重新校准（只在按钮可见时生效）
   window.addEventListener('resize', function () {
     if (!undoEl || undoEl.style.display === 'none') return;
     var src = findRollBtn();
@@ -368,7 +393,13 @@
   window.__biliUndo = {
     undo: doUndo,
     state: function () {
-      return { pending: rollPending, hasPrev: !!prevCards, hasShown: !!shownCards, dormant: dormant, pill: !!undoEl && undoEl.style.display !== 'none' };
+      return {
+        pending: rollPending, pillShown: pillShown, dormant: dormant,
+        hasPrev: !!prevCards, hasShown: !!shownCards,
+        prevSig: prevCards ? sigOf(prevCards) : '',
+        shownSig: shownCards ? sigOf(shownCards) : '',
+        pill: !!undoEl && undoEl.style.display !== 'none'
+      };
     }
   };
 })();
