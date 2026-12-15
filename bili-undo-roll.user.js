@@ -1,9 +1,11 @@
 // ==UserScript==
 // @name         B站首页 · 撤销换一换
 // @namespace    bili-undo-roll
-// @version      2.5
+// @version      2.6
 // @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐，连点多次也能逐批回退；按钮淡出后鼠标移回原位会重新浮现
 // @match        https://www.bilibili.com/*
+// @updateURL    https://github.com/GakkiOvO/bili-undo-roll/raw/main/bili-undo-roll.user.js
+// @downloadURL  https://github.com/GakkiOvO/bili-undo-roll/raw/main/bili-undo-roll.user.js
 // @run-at       document-idle
 // @grant        none
 // ==/UserScript==
@@ -121,7 +123,6 @@
     el.style.opacity = '0';
     el.style.transition = 'opacity .25s ease';
     el.style.display = 'none';
-    el.style.pointerEvents = 'none';
     el.style.cursor = 'pointer';
 
     el.addEventListener('click', function (ev) {
@@ -135,7 +136,7 @@
     return el;
   }
 
-  // 不写死位置：按原生按钮的实际矩形自校准，适配任意主题/缩放/滚动
+  // 不写死位置：每次显示后按原生按钮的实际矩形自校准，适配任意主题/缩放/滚动
   function placePill(el, src) {
     var i, sr, er, dx, dy;
     el.style.left = '0px';
@@ -171,7 +172,7 @@
     hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
   }
 
-  /* ---------- 休眠态：按钮淡出但仍占位，鼠标移入即重新淡入 ---------- */
+  /* ---------- 休眠态：按钮透明但还占位，鼠标移上去再淡入 ---------- */
 
   var dormant = false, domRect = null, domRectAt = 0, domMove = null;
 
@@ -223,7 +224,7 @@
     el.style.pointerEvents = 'auto';
     el.style.display = '';
     var src = findRollBtn();
-    if (src) placePill(el, src);
+    if (src) placePill(el, src);   // 休眠期间可能滚动过，重新贴合
     requestAnimationFrame(function () { if (undoEl === el) el.style.opacity = '1'; });
     clearTimeout(hideTimer);
     hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
@@ -233,10 +234,12 @@
     clearTimeout(hideTimer);
     if (!undoEl) return;
     var el = undoEl;
+    // 鼠标还停在按钮上就先不消失，等离开后再进休眠
     if (!force && prevCards && el.matches(':hover')) {
       hideTimer = setTimeout(function () { hidePill(false); }, WINDOW_MS);
       return;
     }
+    // 撤销已经用掉（或目标批次没了），彻底收起来
     if (force || !prevCards) {
       stopDormant();
       el.style.pointerEvents = 'none';
@@ -259,7 +262,7 @@
       var src = batch[i].cloneNode(true);
       dst.replaceChildren();
       while (src.firstChild) dst.appendChild(src.firstChild);
-      dst.classList.add('bili-undo-viewing');
+      dst.classList.add('bili-undo-viewing'); // 冻结原生悬停预览，避免放出当前这批的视频
     }
   }
 
@@ -273,7 +276,7 @@
     stopWatcher();
     pillShown = false;
     applyCards(prevCards);
-    shownCards = prevCards;
+    shownCards = prevCards;  // 下一次换一换时，撤销的目标就是刚还原的这批
     prevCards = null;
     hidePill(true);
   }
@@ -293,6 +296,7 @@
     var vc = findContainer();
     if (!vc) return;
     mo = new MutationObserver(function () {
+      // 每次渲染落定就记录一次，连点两下也能分别抓到
       clearTimeout(mo._d);
       mo._d = setTimeout(onChange, SETTLE_MS);
       clearTimeout(mo._t);
@@ -313,6 +317,7 @@
     }
   }
 
+  // 一批是否已经渲染完整（避免抓到换一半的中间态）
   function validBatch(batch, vc) {
     if (!batch || !vc) return false;
     var now = cards(vc);
@@ -323,21 +328,22 @@
     return ok >= MIN_CARDS;
   }
 
+  // 每完成一轮渲染就核对一次：第一轮是「当前批」，之后再来的算「把上一批顺延下去」
   function onChange() {
     var vc = findContainer();
     if (!vc) { stopWatcher(); return; }
     var cur = snapshot();
-    if (!validBatch(cur, vc)) return;
+    if (!validBatch(cur, vc)) return;      // 还在渲染中，等下一次落定
     var curSig = sigOf(cards(vc));
 
     if (pillShown) {
       if (curSig === sigOf(shownCards)) return;
-      prevCards = shownCards;
+      prevCards = shownCards;              // 连点产生的中间批，就是撤销目标
       shownCards = cur;
       return;
     }
 
-    if (curSig === preSig) return;
+    if (curSig === preSig) return;         // 还没换成功
     shownCards = cur;
     pillShown = true;
     rollPending = false;
@@ -347,11 +353,12 @@
 
   function onRoll() {
     if (!init()) return;
-    hidePill(true);
+    hidePill(true);                            // 旧的撤销作废
     stopWatcher();
     var vc = findContainer();
     if (!vc) return;
 
+    // 关键：以点击这一刻画面上的这批为准，不依赖上一次落定的结果
     var cur = snapshot();
     if (validBatch(cur, vc)) prevCards = cur;
 
@@ -374,6 +381,7 @@
     onRoll();
   }, true);
 
+  // 冻结卡片上的原生悬停预览（CAPTURE 拦截，不让它冒泡到页面组件）
   document.addEventListener('mouseover', function (e) {
     var t = e.target;
     if (t && t.closest && t.closest('.bili-undo-viewing')) e.stopPropagation();
@@ -383,11 +391,11 @@
     if (t && t.closest && t.closest('.bili-undo-viewing')) e.stopPropagation();
   }, true);
 
+  // 窗口尺寸变化时重新校准（只在按钮可见时生效）
   window.addEventListener('resize', function () {
     if (!undoEl || undoEl.style.display === 'none') return;
     var src = findRollBtn();
     if (src) placePill(undoEl, src);
-    if (dormant) measureDormant();
   }, { passive: true });
 
   window.__biliUndo = {
