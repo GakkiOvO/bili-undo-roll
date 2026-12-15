@@ -14,20 +14,35 @@
 
 ## 安装
 
-### 方式一：一键安装（推荐）
+### 方式一：从油猴脚本商店（Greasy Fork）安装
+
+> 商店版正在准备中，下面的链接先用占位符，正式发布后替换。
 
 1. 先给浏览器装 [Tampermonkey](https://www.tampermonkey.net/)（篡改猴）。Chrome / Edge 装完记得把图标固定到工具栏（点右上角拼图图标 → 图钉），不然找不到入口
+2. 打开 Greasy Fork 上的脚本页：`https://greasyfork.org/zh-CN/scripts/000000-bili-undo-roll` ← *占位链接，发布后替换*
+3. 点页面上的绿色「安装此脚本」，Tampermonkey 会弹出安装页，确认脚本名和权限后点「安装」
+4. 刷新 `https://www.bilibili.com/`，首页「换一换」下面会多出一个「撤销」
+
+走商店安装的好处是版本更新由商店推送，油猴会自己提示升级，不用手动重装。
+
+### 方式二：从 GitHub 直接安装（现在就能用）
+
+1. 同上，先装 Tampermonkey
 2. 点这个链接：[安装 bili-undo-roll](https://github.com/GakkiOvO/bili-undo-roll/raw/main/bili-undo-roll.user.js)
 3. Tampermonkey 会自己弹出安装页，显示脚本名、版本和权限，点「安装」
 4. 打开并刷新 `https://www.bilibili.com/`，首页「换一换」下面会多出一个「撤销」
 
-### 方式二：从油猴面板里装（手动）
+> 这条是给等不及商店审核的人用的，更新不一定能自动跟到；想一直用新版，装商店版。
+
+### 方式三：从油猴面板手动装（离线兜底）
+
+网络拉不了链接、或者只想本地放一份的时候用这个：
 
 1. 点浏览器工具栏的 Tampermonkey 图标 →「管理面板 / Dashboard」
 2. 点左上角的「+」（添加新脚本），进入编辑器
 3. 把仓库里 `bili-undo-roll.user.js` 的全部内容粘进去（先 Ctrl+A 删掉模板）
 4. Ctrl+S 保存，列表里状态变成「已启用」
-5. 也可以走面板里的「实用工具 / Utilities → 从 URL 安装 / Install from URL」，填上面那个 Raw 链接，效果和方式一一样
+5. 面板里的「实用工具 / Utilities → 从 URL 安装 / Install from URL」填 GitHub Raw 链接，效果等同于方式二
 
 ### 装完怎么确认
 
