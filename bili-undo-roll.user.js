@@ -3,6 +3,7 @@
 // @namespace    bili-undo-roll
 // @version      2.6
 // @description  点「换一换」后可在原按钮下方点「撤销」回到上一批推荐，连点多次也能逐批回退；按钮淡出后鼠标移回原位会重新浮现
+// @license      MIT
 // @match        https://www.bilibili.com/*
 // @updateURL    https://github.com/GakkiOvO/bili-undo-roll/raw/main/bili-undo-roll.user.js
 // @downloadURL  https://github.com/GakkiOvO/bili-undo-roll/raw/main/bili-undo-roll.user.js
